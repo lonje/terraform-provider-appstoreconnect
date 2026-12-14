@@ -162,6 +162,7 @@ func (p *appStoreConnectProvider) Resources(ctx context.Context) []func() resour
 		newAgeRatingDeclaration,
 		newAppAvailability,
 		newAppPriceSchedule,
+		newAppContentRightsDeclaration,
 		newInAppPurchase,
 		newInAppPurchaseLocalization,
 		newInAppPurchasePriceSchedule,
