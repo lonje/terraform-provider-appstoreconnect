@@ -51,6 +51,13 @@ func retryPolicy(ctx context.Context, resp *http.Response, err error) (bool, err
 	if resp.StatusCode == 429 {
 		return true, nil
 	}
+	// App Store Connect now and then answers a valid token with 401
+	// NOT_AUTHORIZED when many requests run at once, and accepts the same
+	// request a moment later. A retry signs a fresh token (PrepareRetry), and a
+	// token that is really wrong still fails after the last attempt.
+	if resp.StatusCode == http.StatusUnauthorized {
+		return true, nil
+	}
 	if resp.StatusCode >= 500 && resp.StatusCode != 501 {
 		return true, nil
 	}
