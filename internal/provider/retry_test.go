@@ -24,6 +24,17 @@ func TestRetryPolicy_429_Retries(t *testing.T) {
 	}
 }
 
+func TestRetryPolicy_401_Retries(t *testing.T) {
+	resp := &http.Response{StatusCode: http.StatusUnauthorized}
+	retry, err := retryPolicy(context.Background(), resp, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !retry {
+		t.Error("expected retry on a transient 401")
+	}
+}
+
 func TestRetryPolicy_500_Retries(t *testing.T) {
 	resp := &http.Response{StatusCode: 500}
 	retry, err := retryPolicy(context.Background(), resp, nil)
@@ -109,6 +120,7 @@ func TestRetryPolicy_PostNeverRetries(t *testing.T) {
 	}{
 		"server error":    {resp: &http.Response{StatusCode: 500}},
 		"rate limited":    {resp: &http.Response{StatusCode: 429}},
+		"unauthorized":    {resp: &http.Response{StatusCode: http.StatusUnauthorized}},
 		"transport error": {err: io.ErrUnexpectedEOF},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -214,6 +226,23 @@ func TestRetryableClient_RetriesIdempotentMethodsWithFreshTokens(t *testing.T) {
 				t.Fatalf("expected each attempt to ask the token source again, both used %q", seen[0].authorization)
 			}
 		})
+	}
+}
+
+func TestRetryableClient_RetriesTransientUnauthorized(t *testing.T) {
+	client, requests := newRetryingTestClient(t, func(attempt int, w http.ResponseWriter) {
+		if attempt == 1 {
+			writeError(w, http.StatusUnauthorized, "NOT_AUTHORIZED", "Provide a properly configured and signed bearer token, and make sure that it has not expired.")
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	if err := client.send(t.Context(), http.MethodGet, client.endpoint("/v1/items/ITEM", nil), nil, nil); err != nil {
+		t.Fatalf("expected the retry after a transient 401 to succeed, got %v", err)
+	}
+	if seen := requests(); len(seen) != 2 {
+		t.Fatalf("expected a retry, got %d attempts", len(seen))
 	}
 }
 
