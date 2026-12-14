@@ -303,6 +303,12 @@ func (f *fakeAppStoreConnect) listBundleIDCapabilities(w http.ResponseWriter, r 
 		writeNotFound(w, "bundleIds", bundleIDID)
 		return
 	}
+	// Like App Store Connect, which rejects paging parameters on this
+	// relationship and always returns every capability in one response.
+	if r.URL.Query().Has("limit") {
+		writeError(w, http.StatusBadRequest, "PARAMETER_ERROR.ILLEGAL", "The parameter 'limit' can not be used with this request : This relationship does not support this parameter.")
+		return
+	}
 	out := []bundleIDCapabilityResource{}
 	for _, id := range slices.Sorted(maps.Keys(state.capabilities)) {
 		if state.capabilities[id].bundleIDID == bundleIDID {
