@@ -181,9 +181,11 @@ func (c *apiClient) deleteBundleIDCapability(ctx context.Context, id string) err
 }
 
 // listBundleIDCapabilities lists the capabilities of a bundle ID. The API has
-// no operation to read a single capability, so this is how one is read.
+// no operation to read a single capability, so this is how one is read. The
+// relationship takes no paging parameters (App Store Connect answers "limit"
+// with PARAMETER_ERROR.ILLEGAL) and returns every capability at once.
 func (c *apiClient) listBundleIDCapabilities(ctx context.Context, bundleIDID string) ([]bundleIDCapabilityResource, error) {
-	return listAll[bundleIDCapabilityResource](ctx, c, "/v1/bundleIds/"+url.PathEscape(bundleIDID)+"/bundleIdCapabilities", url.Values{"limit": {"200"}})
+	return listAll[bundleIDCapabilityResource](ctx, c, "/v1/bundleIds/"+url.PathEscape(bundleIDID)+"/bundleIdCapabilities", nil)
 }
 
 func (c *apiClient) findBundleIDCapabilityByType(ctx context.Context, bundleIDID, capabilityType string) (*bundleIDCapabilityResource, error) {
