@@ -116,7 +116,11 @@ func (f *fakeAppStoreConnect) getAppStoreVersion(w http.ResponseWriter, r *http.
 		writeNotFound(w, "appStoreVersions", id)
 		return
 	}
-	writeJSON(w, http.StatusOK, document[appStoreVersionResource]{Data: appStoreVersionResource{Type: resourceTypeAppStoreVersions, ID: id, Attributes: version.attributes}})
+	out := map[string]any{"type": resourceTypeAppStoreVersions, "id": id, "attributes": version.attributes}
+	if includesRelationship(r, "app") {
+		out["relationships"] = map[string]any{"app": toOneRelationship{Data: &resourceIdentifier{Type: resourceTypeApps, ID: version.appID}}}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"data": out})
 }
 
 // ---- appStoreVersionLocalizations ----

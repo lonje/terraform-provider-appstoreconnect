@@ -129,3 +129,23 @@ func createRetryDelay(base time.Duration, err error) time.Duration {
 	}
 	return base + rand.N(base/2+1)
 }
+
+// assetUploadTimeout bounds one attempt of an asset upload request.
+const assetUploadTimeout = 5 * time.Minute
+
+// assetUploadClient sends the parts of images and other assets to the URLs
+// App Store Connect's upload operations name. Each part is a PUT of a fixed
+// byte range, which may be sent again, so it is retried on network errors, 429
+// and 5xx except 501, honoring Retry-After. It sets no Authorization header:
+// those URLs are not the API's.
+var assetUploadClient = newAssetUploadClient()
+
+func newAssetUploadClient() *http.Client {
+	client := retryablehttp.NewClient()
+	client.HTTPClient.Timeout = assetUploadTimeout
+	client.RetryMax = 5
+	client.CheckRetry = retryablehttp.DefaultRetryPolicy
+	client.ErrorHandler = retryablehttp.PassthroughErrorHandler
+	client.Logger = nil
+	return &http.Client{Transport: &retryablehttp.RoundTripper{Client: client}}
+}

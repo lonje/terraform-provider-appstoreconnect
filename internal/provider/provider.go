@@ -168,6 +168,7 @@ func (p *appStoreConnectProvider) Resources(ctx context.Context) []func() resour
 		newInAppPurchasePriceSchedule,
 		newInAppPurchaseAvailability,
 		newAppStoreVersionLocalization,
+		newAppScreenshotPlacements,
 	}
 }
 
