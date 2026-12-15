@@ -40,9 +40,6 @@ type fakeAppStoreConnect struct {
 	inAppPurchases   fakeInAppPurchases
 	appPrices        fakeAppPrices
 	appContent       fakeAppContentRights
-	betaAppInfo      fakeBetaAppInfo
-	directory        fakeUserDirectory
-	appMetadata      fakeAppMetadata
 	appStoreVersions fakeAppStoreVersions
 
 	faults []*fakeFault
