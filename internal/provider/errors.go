@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"time"
 )
 
 type apiErrorSource struct {
@@ -47,6 +48,9 @@ type apiError struct {
 	StatusCode int
 	Errors     []apiErrorDetail
 	Body       errorBody
+	// RetryAfter is the wait the response's Retry-After header asked for, or
+	// zero when it had none.
+	RetryAfter time.Duration
 }
 
 func (e *apiError) Error() string {

@@ -2,6 +2,8 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"math/rand/v2"
 	"net/http"
 	"time"
 
@@ -62,4 +64,62 @@ func retryPolicy(ctx context.Context, resp *http.Response, err error) (bool, err
 		return true, nil
 	}
 	return false, nil
+}
+
+// createRetryDelays are the waits before the second, third and fourth attempt
+// of a create that failed in a way that may pass on its own.
+var createRetryDelays = []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+
+// maxRetryAfter caps how long a Retry-After header can make a create wait.
+const maxRetryAfter = time.Minute
+
+// createWithRetry runs a create, which the client never retries, and retries
+// it when it fails with a server error, a rate limit or a network error.
+// Before each new attempt it calls lookup, which finds the object the create
+// was making, and returns that object if the failed attempt stored it after
+// all, so an object is never created twice. When the lookup fails too, the
+// create is not retried, since whether the object exists is not known. Any
+// other failure is returned at once.
+func createWithRetry[T any](ctx context.Context, create, lookup func() (*T, error)) (*T, error) {
+	for attempt := 0; ; attempt++ {
+		created, err := create()
+		if err == nil || !createRetryable(err) {
+			return created, err
+		}
+		if found, lookupErr := lookup(); lookupErr != nil {
+			return nil, err
+		} else if found != nil {
+			return found, nil
+		}
+		if attempt == len(createRetryDelays) {
+			return nil, err
+		}
+		timer := time.NewTimer(createRetryDelay(createRetryDelays[attempt], err))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, errors.Join(err, ctx.Err())
+		case <-timer.C:
+		}
+	}
+}
+
+// createRetryable tells whether a failed create may pass when tried again: a
+// server error or a network error, whose outcome is unknown, or a rate limit.
+func createRetryable(err error) bool {
+	return createOutcomeUnknown(err) || hasStatus(err, http.StatusTooManyRequests)
+}
+
+// createRetryDelay is the wait the response asked for in Retry-After, up to
+// maxRetryAfter, or else base with up to half of it added at random, so that
+// parallel creates do not retry in step.
+func createRetryDelay(base time.Duration, err error) time.Duration {
+	var apiErr *apiError
+	if errors.As(err, &apiErr) && apiErr.RetryAfter > 0 {
+		return min(apiErr.RetryAfter, maxRetryAfter)
+	}
+	if base <= 0 {
+		return 0
+	}
+	return base + rand.N(base/2+1)
 }

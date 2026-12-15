@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const defaultBaseURL = "https://api.appstoreconnect.apple.com"
@@ -97,7 +99,7 @@ func (c *apiClient) send(ctx context.Context, method, endpoint string, body, out
 const maxErrorBodyBytes = 64 << 10
 
 func decodeAPIError(resp *http.Response) error {
-	apiErr := &apiError{StatusCode: resp.StatusCode}
+	apiErr := &apiError{StatusCode: resp.StatusCode, RetryAfter: retryAfter(resp.Header.Get("Retry-After"), time.Now())}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
 	if err != nil {
 		return fmt.Errorf("%w (reading the error body failed: %w)", apiErr, err)
@@ -111,6 +113,24 @@ func decodeAPIError(resp *http.Response) error {
 	}
 	apiErr.Body = newErrorBody(raw)
 	return apiErr
+}
+
+// retryAfter reads a Retry-After header, given either as seconds or as an
+// HTTP date, and returns zero when it is missing, malformed or in the past.
+func retryAfter(header string, now time.Time) time.Duration {
+	if header == "" {
+		return 0
+	}
+	if seconds, err := strconv.Atoi(header); err == nil {
+		if seconds <= 0 {
+			return 0
+		}
+		return time.Duration(seconds) * time.Second
+	}
+	if at, err := http.ParseTime(header); err == nil && at.After(now) {
+		return at.Sub(now)
+	}
+	return 0
 }
 
 type pagedLinks struct {

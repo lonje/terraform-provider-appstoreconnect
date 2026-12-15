@@ -2,10 +2,14 @@ package provider
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/hashicorp/go-retryablehttp"
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -376,6 +380,7 @@ func TestAccAppStoreVersionLocalization_DeletedOutOfBand(t *testing.T) {
 }
 
 func TestAccAppStoreVersionLocalization_CreateAdoptsLocalizationAfterServerError(t *testing.T) {
+	fastCreateRetries(t)
 	fake := setupFake(t)
 	_, versionID := seedEditableVersion(fake)
 	fake.createFailure = createFailsAfterPersisting
@@ -391,6 +396,9 @@ func TestAccAppStoreVersionLocalization_CreateAdoptsLocalizationAfterServerError
 					if n := len(fake.appStoreVersions.localizations); n != 1 {
 						return fmt.Errorf("expected the failed create to leave exactly one localization, got %d", n)
 					}
+					if n := fake.appStoreVersions.localizationCreates; n != 1 {
+						return fmt.Errorf("expected the persisted create to be adopted without a second POST, got %d POSTs", n)
+					}
 					id := s.RootModule().Resources[appStoreVersionLocalizationAddress].Primary.ID
 					if localization, ok := fake.appStoreVersions.localizations[id]; !ok || localization.attributes.Description != "Beschreibung" {
 						return fmt.Errorf("expected state to adopt the localization the failed create persisted, got %q", id)
@@ -402,7 +410,38 @@ func TestAccAppStoreVersionLocalization_CreateAdoptsLocalizationAfterServerError
 	})
 }
 
-func TestAccAppStoreVersionLocalization_CreateReportsServerErrorWhenNothingWasCreated(t *testing.T) {
+// fastCreateRetries removes the waits between the attempts of a create.
+func fastCreateRetries(t *testing.T) {
+	t.Helper()
+	saved := createRetryDelays
+	createRetryDelays = make([]time.Duration, len(saved))
+	t.Cleanup(func() { createRetryDelays = saved })
+}
+
+func expectLocalizationCreates(fake *fakeAppStoreConnect, want int) resource.TestCheckFunc {
+	return func(_ *terraform.State) error {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if got := fake.appStoreVersions.localizationCreates; got != want {
+			return fmt.Errorf("expected %d create requests to reach App Store Connect, got %d", want, got)
+		}
+		return nil
+	}
+}
+
+func expectNoPendingFaults(fake *fakeAppStoreConnect) resource.TestCheckFunc {
+	return func(_ *terraform.State) error {
+		fake.mu.Lock()
+		defer fake.mu.Unlock()
+		if n := len(fake.faults); n != 0 {
+			return fmt.Errorf("expected every injected failure to have been hit, %d left", n)
+		}
+		return nil
+	}
+}
+
+func TestAccAppStoreVersionLocalization_CreateRetriesAfterServerErrorWhenNothingWasCreated(t *testing.T) {
+	fastCreateRetries(t)
 	fake := setupFake(t)
 	_, versionID := seedEditableVersion(fake)
 	fake.createFailure = createFailsBeforePersisting
@@ -411,9 +450,171 @@ func TestAccAppStoreVersionLocalization_CreateReportsServerErrorWhenNothingWasCr
 		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
 		Steps: []resource.TestStep{
 			{
+				Config: appStoreVersionLocalizationConfig(versionID, "de-DE", `  description = "Beschreibung"`+"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(appStoreVersionLocalizationAddress, "description", "Beschreibung"),
+					expectLocalizationCreates(fake, 2),
+					expectLocalizationUpdates(fake),
+				),
+			},
+		},
+	})
+}
+
+func TestAccAppStoreVersionLocalization_CreateRetriesRateLimit(t *testing.T) {
+	fastCreateRetries(t)
+	fake := setupFake(t)
+	_, versionID := seedEditableVersion(fake)
+	fake.failRequest("POST", "/appStoreVersionLocalizations", 0, http.StatusTooManyRequests)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: appStoreVersionLocalizationConfig(versionID, "de-DE", `  description = "Beschreibung"`+"\n"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(appStoreVersionLocalizationAddress, "description", "Beschreibung"),
+					expectLocalizationCreates(fake, 1),
+					expectNoPendingFaults(fake),
+				),
+			},
+		},
+	})
+}
+
+func TestAccAppStoreVersionLocalization_CreateGivesUpAfterFourServerErrors(t *testing.T) {
+	fastCreateRetries(t)
+	fake := setupFake(t)
+	_, versionID := seedEditableVersion(fake)
+	for range len(createRetryDelays) + 1 {
+		fake.failRequest("POST", "/appStoreVersionLocalizations", 0, http.StatusInternalServerError)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
 				Config:      appStoreVersionLocalizationConfig(versionID, "de-DE", `  description = "Beschreibung"`+"\n"),
 				ExpectError: regexp.MustCompile(`HTTP\s+500:\s+UNEXPECTED_ERROR`),
 			},
+		},
+		CheckDestroy: resource.ComposeAggregateTestCheckFunc(
+			expectLocalizationCreates(fake, 0),
+			expectNoPendingFaults(fake),
+		),
+	})
+}
+
+func TestAccAppStoreVersionLocalization_CreateDoesNotRetryClientErrors(t *testing.T) {
+	fastCreateRetries(t)
+	fake := setupFake(t)
+	_, versionID := seedEditableVersion(fake)
+	fake.failRequest("POST", "/appStoreVersionLocalizations", 0, http.StatusBadRequest)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      appStoreVersionLocalizationConfig(versionID, "de-DE", `  description = "Beschreibung"`+"\n"),
+				ExpectError: regexp.MustCompile(`HTTP\s+400:\s+UNEXPECTED_ERROR`),
+			},
+		},
+		CheckDestroy: func(_ *terraform.State) error {
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			if fake.appStoreVersions.localizationCreates != 0 || len(fake.appStoreVersions.localizations) != 0 {
+				return fmt.Errorf("expected the rejected create not to be tried again, %d creates reached App Store Connect", fake.appStoreVersions.localizationCreates)
+			}
+			return nil
+		},
+	})
+}
+
+// setupRetryingFake backs the provider with the client the provider uses
+// outside tests, which retries reads, updates and deletes, with its waits cut
+// to a millisecond.
+func setupRetryingFake(t *testing.T) *fakeAppStoreConnect {
+	t.Helper()
+	credentials, _ := newTestCredentials(t)
+	fake := newFakeAppStoreConnect(credentials)
+	server := httptest.NewServer(fake.handler())
+	t.Cleanup(server.Close)
+	tokens := newTokenSource(credentials)
+	httpClient := newRetryableClient(tokens)
+	retrying := httpClient.Transport.(methodTaggingTransport).next.(*retryablehttp.RoundTripper).Client
+	retrying.RetryWaitMin, retrying.RetryWaitMax = time.Millisecond, time.Millisecond
+	testAPIClient = newAPIClient(server.URL, httpClient, tokens)
+	t.Cleanup(func() { testAPIClient = nil })
+	return fake
+}
+
+func TestAccAppStoreVersionLocalization_UpdateRetriesServerErrors(t *testing.T) {
+	fake := setupRetryingFake(t)
+	_, versionID := seedEditableVersion(fake)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: appStoreVersionLocalizationConfig(versionID, "de-DE", `  description = "Beschreibung"`+"\n")},
+			{
+				PreConfig: func() {
+					fake.failRequest("PATCH", "/appStoreVersionLocalizations/", 0, http.StatusInternalServerError)
+					fake.failRequest("PATCH", "/appStoreVersionLocalizations/", 0, http.StatusInternalServerError)
+				},
+				Config:           appStoreVersionLocalizationConfig(versionID, "de-DE", `  description = "Neue Beschreibung"`+"\n"),
+				ConfigPlanChecks: expectUpdateInPlace(appStoreVersionLocalizationAddress),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(appStoreVersionLocalizationAddress, "description", "Neue Beschreibung"),
+					expectLocalizationUpdates(fake, map[string]string{"description": "Neue Beschreibung"}),
+					expectNoPendingFaults(fake),
+				),
+			},
+		},
+	})
+}
+
+func TestAccAppStoreVersionLocalization_UpdateDoesNotRetryClientErrors(t *testing.T) {
+	fake := setupRetryingFake(t)
+	_, versionID := seedEditableVersion(fake)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: appStoreVersionLocalizationConfig(versionID, "de-DE", `  description = "Beschreibung"`+"\n")},
+			{
+				PreConfig: func() {
+					fake.failRequest("PATCH", "/appStoreVersionLocalizations/", 0, http.StatusBadRequest)
+				},
+				Config:      appStoreVersionLocalizationConfig(versionID, "de-DE", `  description = "Neue Beschreibung"`+"\n"),
+				ExpectError: regexp.MustCompile(`HTTP\s+400:\s+UNEXPECTED_ERROR`),
+				Check:       expectLocalizationUpdates(fake),
+			},
+		},
+	})
+}
+
+func TestAccAppStoreVersionLocalization_DeleteRetriesServerErrors(t *testing.T) {
+	fake := setupRetryingFake(t)
+	_, versionID := seedEditableVersion(fake)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testAccProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: appStoreVersionLocalizationConfig(versionID, "de-DE", `  description = "Beschreibung"`+"\n"),
+				Check: func(_ *terraform.State) error {
+					fake.failRequest("DELETE", "/appStoreVersionLocalizations/", 0, http.StatusServiceUnavailable)
+					return nil
+				},
+			},
+		},
+		CheckDestroy: func(_ *terraform.State) error {
+			fake.mu.Lock()
+			defer fake.mu.Unlock()
+			if n := len(fake.appStoreVersions.localizations); n != 0 || len(fake.faults) != 0 {
+				return fmt.Errorf("expected the delete to be retried after the 503, %d localizations and %d failures left", n, len(fake.faults))
+			}
+			return nil
 		},
 	})
 }

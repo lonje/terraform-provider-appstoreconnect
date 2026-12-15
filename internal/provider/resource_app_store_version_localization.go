@@ -103,7 +103,7 @@ Changing ` + "`app_store_version_id`" + ` or ` + "`locale`" + ` replaces the loc
 
 Each text is managed only when it is set in the configuration. A text left out keeps whatever App Store Connect has and is never sent, and its value in the state is the one App Store Connect reports. Removing a text from the configuration stops managing it and leaves its value in place. An empty string clears the text.
 
-App Store Connect copies every localization of the previous version into a new version, so a localization usually exists before Terraform creates it. Creating the resource adopts the version's localization for the locale when there is one and updates the configured texts on it; otherwise it creates the localization. Creating a localization is never retried, because App Store Connect can fail after it has already created it; when a create fails with a server or network error, the provider looks the localization up again and adopts it.
+App Store Connect copies every localization of the previous version into a new version, so a localization usually exists before Terraform creates it. Creating the resource adopts the version's localization for the locale when there is one and updates the configured texts on it; otherwise it creates the localization. App Store Connect can fail a create after it has already stored the localization, so when a create fails with a server or network error or a rate limit, the provider looks the localization up and adopts it when it is there, and otherwise tries the create again, up to four attempts in all, waiting about 1, 2 and 4 seconds (or as long as App Store Connect asks) in between. A create is never repeated while the localization may exist. Reads, updates and deletes are retried by the provider's client on server errors and rate limits.
 
 Destroying the resource deletes the localization from App Store Connect. When App Store Connect refuses, because the version is no longer editable (for example it was released) or the locale is the app's primary locale, the localization stays in App Store Connect, the resource is only removed from the state and a warning is shown. This is what happens when a new version replaces the version ID and with it every localization resource of the old version.`,
 		Attributes: map[string]schema.Attribute{
@@ -126,8 +126,8 @@ Destroying the resource deletes the localization from App Store Connect. When Ap
 				stringvalidator.LengthAtMost(100)),
 			"promotional_text": appStoreVersionText("The promotional text shown above the description, at most 170 characters. Can be changed on any version, the live one included."+notManaged,
 				stringvalidator.UTF8LengthAtMost(170)),
-			"marketing_url": appStoreVersionText("The URL of the app's marketing website."+notManaged),
-			"support_url": appStoreVersionText("The URL of the app's support website, which must lead to contact information. App Store Connect requires it before the version is submitted."+notManaged),
+			"marketing_url": appStoreVersionText("The URL of the app's marketing website." + notManaged),
+			"support_url":   appStoreVersionText("The URL of the app's support website, which must lead to contact information. App Store Connect requires it before the version is submitted." + notManaged),
 			"whats_new": appStoreVersionText("What's new in this version, at most 4000 characters. App Store Connect does not take it for an app's first version."+notManaged,
 				stringvalidator.UTF8LengthAtMost(4000)),
 		},
@@ -223,15 +223,26 @@ func (r *appStoreVersionLocalizationResourceImpl) Create(ctx context.Context, re
 				attributes.WhatsNew = value
 			}
 		}
-		localization, err = r.client.createAppStoreVersionLocalization(ctx, versionID, attributes)
-		if err != nil && createOutcomeUnknown(err) {
-			if adopted, lookupErr := r.client.findAppStoreVersionLocalizationByLocale(ctx, versionID, locale); lookupErr == nil && adopted != nil {
-				existing, err = adopted, nil
-			}
-		}
+		// A failed create may have stored the localization, so it is looked up
+		// before each new attempt and adopted when it is there.
+		adopted := false
+		localization, err = createWithRetry(ctx,
+			func() (*appStoreVersionLocalizationResource, error) {
+				return r.client.createAppStoreVersionLocalization(ctx, versionID, attributes)
+			},
+			func() (*appStoreVersionLocalizationResource, error) {
+				found, err := r.client.findAppStoreVersionLocalizationByLocale(ctx, versionID, locale)
+				adopted = found != nil
+				return found, err
+			})
 		if err != nil {
 			appendAppStoreVersionLocalizationError(&resp.Diagnostics, "Unable to create App Store version localization", err)
 			return
+		}
+		if adopted {
+			// The texts the failed create sent may not all have been stored, so
+			// the adopted localization is brought in line like any other.
+			existing = localization
 		}
 	}
 
