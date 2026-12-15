@@ -308,10 +308,10 @@ func TestCreateWithRetry(t *testing.T) {
 		"server error not stored is retried": {attempts: createAttempts{failures: []error{serverError}}, wantID: "created", wantCreates: 2, wantLookups: 1},
 		"server error stored is adopted":     {attempts: createAttempts{failures: []error{serverError}, storedAt: 1}, wantID: "adopted", wantCreates: 1, wantLookups: 1},
 		"rate limit is retried":              {attempts: createAttempts{failures: []error{&apiError{StatusCode: http.StatusTooManyRequests}}}, wantID: "created", wantCreates: 2, wantLookups: 1},
+		"transient 401 is retried":           {attempts: createAttempts{failures: []error{&apiError{StatusCode: http.StatusUnauthorized}}}, wantID: "created", wantCreates: 2, wantLookups: 1},
 		"network error is retried":           {attempts: createAttempts{failures: []error{io.ErrUnexpectedEOF}}, wantID: "created", wantCreates: 2, wantLookups: 1},
 		"bad request is not retried":         {attempts: createAttempts{failures: []error{&apiError{StatusCode: http.StatusBadRequest}}}, wantErr: http.StatusBadRequest, wantCreates: 1},
 		"conflict is not retried":            {attempts: createAttempts{failures: []error{&apiError{StatusCode: http.StatusConflict}}}, wantErr: http.StatusConflict, wantCreates: 1},
-		"unauthorized is not retried":        {attempts: createAttempts{failures: []error{&apiError{StatusCode: http.StatusUnauthorized}}}, wantErr: http.StatusUnauthorized, wantCreates: 1},
 		"gives up after four attempts": {
 			attempts:    createAttempts{failures: []error{serverError, serverError, serverError, serverError, serverError}},
 			wantErr:     http.StatusInternalServerError,

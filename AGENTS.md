@@ -78,7 +78,7 @@ Every `apiClient` method takes `ctx` as its first argument and builds its reques
 
 ### Retry
 
-Automatic retry on 429 and 5xx except 501, honoring `Retry-After`, with a 90 second timeout per attempt and a fresh token on every attempt. The transport never retries POST, because App Store Connect can fail a create after it has already stored the object; a resource whose create fails with a 5xx or network error looks the object up by a unique attribute and adopts it instead. A resource that can tell for sure whether the object exists may also retry its create with `createWithRetry` in `retry.go`, which looks the object up before every new attempt and adopts it when it is there (5xx, 429 and network errors; Retry-After honored; up to four attempts, 1s/2s/4s with jitter). No configuration attribute: the transport in `retry.go` is fixed.
+Automatic retry on 429 and 5xx except 501, honoring `Retry-After`, with a 90 second timeout per attempt and a fresh token on every attempt. The transport never retries POST, because App Store Connect can fail a create after it has already stored the object; a resource whose create fails with a 5xx or network error looks the object up by a unique attribute and adopts it instead. A resource that can tell for sure whether the object exists may also retry its create with `createWithRetry` in `retry.go`, which looks the object up before every new attempt and adopts it when it is there (5xx, 429, 401 and network errors: App Store Connect answers a few parallel requests with a 401 for a valid token; Retry-After honored; up to four attempts, 1s/2s/4s with jitter). No configuration attribute: the transport in `retry.go` is fixed.
 
 ## CI
 

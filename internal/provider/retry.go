@@ -105,9 +105,15 @@ func createWithRetry[T any](ctx context.Context, create, lookup func() (*T, erro
 }
 
 // createRetryable tells whether a failed create may pass when tried again: a
-// server error or a network error, whose outcome is unknown, or a rate limit.
+// server error or a network error, whose outcome is unknown, a rate limit, or
+// a 401. App Store Connect answers a few of many parallel requests with a 401
+// NOT_AUTHORIZED for a valid token (seen on creates under Terraform's default
+// parallelism); such a request was not carried out, and each attempt signs a
+// fresh token.
 func createRetryable(err error) bool {
-	return createOutcomeUnknown(err) || hasStatus(err, http.StatusTooManyRequests)
+	return createOutcomeUnknown(err) ||
+		hasStatus(err, http.StatusTooManyRequests) ||
+		hasStatus(err, http.StatusUnauthorized)
 }
 
 // createRetryDelay is the wait the response asked for in Retry-After, up to
