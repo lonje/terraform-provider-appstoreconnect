@@ -142,6 +142,7 @@ func (p *appStoreConnectProvider) Configure(ctx context.Context, req provider.Co
 	client := newAPIClient(defaultBaseURL, newRetryableClient(tokens), tokens)
 	resp.DataSourceData = client
 	resp.ResourceData = client
+	resp.ActionData = &uploadConfig{client, issuerID, keyID}
 }
 
 func (p *appStoreConnectProvider) Resources(ctx context.Context) []func() resource.Resource {
