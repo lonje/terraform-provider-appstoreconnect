@@ -40,15 +40,18 @@ type uploadInput struct {
 func (*appStoreConnectProvider) Actions(context.Context) []func() action.Action {
 	return []func() action.Action{func() action.Action { return &uploadIPA{} }}
 }
+
 func (*uploadIPA) Metadata(_ context.Context, r action.MetadataRequest, s *action.MetadataResponse) {
 	s.TypeName = r.ProviderTypeName + "_upload_ipa"
 }
+
 func (*uploadIPA) Schema(_ context.Context, _ action.SchemaRequest, s *action.SchemaResponse) {
 	s.Schema = schema.Schema{Description: "Explicitly deliver one signed IPA with Xcode altool. No release or review submission. Requires APP_STORE_CONNECT_KEY_FILE.", Attributes: map[string]schema.Attribute{}}
 	for k, d := range map[string]string{"file": "Local IPA path", "app_id": "Numeric Apple app ID", "sha256": "Expected SHA-256 digest", "version": "Marketing version", "build_number": "CFBundleVersion", "platform": "IOS, TV_OS or VISION_OS"} {
 		s.Schema.Attributes[k] = schema.StringAttribute{Required: true, Description: d}
 	}
 }
+
 func (a *uploadIPA) Configure(_ context.Context, r action.ConfigureRequest, s *action.ConfigureResponse) {
 	if r.ProviderData == nil {
 		return
@@ -59,6 +62,7 @@ func (a *uploadIPA) Configure(_ context.Context, r action.ConfigureRequest, s *a
 		s.Diagnostics.AddError("Invalid upload configuration", "Expected App Store Connect credentials.")
 	}
 }
+
 func (a *uploadIPA) Invoke(ctx context.Context, r action.InvokeRequest, s *action.InvokeResponse) {
 	var v uploadInput
 	s.Diagnostics.Append(r.Config.Get(ctx, &v)...)
@@ -122,6 +126,7 @@ func readIPA(ctx context.Context, file, digest string) (ipaInfo, error) {
 	err = json.Unmarshal(raw, &info)
 	return info, err
 }
+
 func (a *uploadIPA) preflight(ctx context.Context, v uploadInput, info ipaInfo) (string, error) {
 	platform := map[string][2]string{"IOS": {"iPhoneOS", "ios"}, "VISION_OS": {"XROS", "visionos"}, "TV_OS": {"AppleTVOS", "appletvos"}}[v.Platform.ValueString()]
 	id := v.App.ValueString()
@@ -144,8 +149,24 @@ func (a *uploadIPA) preflight(ctx context.Context, v uploadInput, info ipaInfo) 
 	if result.Data == nil || len(result.Data) > 0 {
 		return "", fmt.Errorf("cannot confirm build number %s is unused for app %s", info.Build, id)
 	}
+	// A delivery may take several minutes to appear in /builds.
+	type delivery struct {
+		Attributes struct {
+			Build string `json:"cfBundleVersion"`
+		}
+	}
+	uploads, err := listAll[delivery](ctx, a.cfg.client, "/v1/apps/"+id+"/buildUploads", nil)
+	if err != nil {
+		return "", err
+	}
+	for _, upload := range uploads {
+		if upload.Attributes.Build == info.Build {
+			return "", fmt.Errorf("Apple already has a delivery for build %s of app %s", info.Build, id)
+		}
+	}
 	return platform[1], nil
 }
+
 func (a *uploadIPA) deliver(ctx context.Context, v uploadInput) error {
 	if a.cfg == nil {
 		return fmt.Errorf("missing provider configuration")
