@@ -5,6 +5,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 )
 
 // fakeAppStoreVersions is the in-memory state behind the appStoreVersions and
@@ -17,11 +18,32 @@ type fakeAppStoreVersions struct {
 	localizationCreates int
 	localizationUpdates []appStoreVersionLocalizationUpdateAttributes
 	localizationDeletes int
+
+	builds        map[string]*fakeBuild
+	reviewDetails map[string]*fakeAppStoreReviewDetail
+
+	versionCreates       int
+	versionRequests      []string
+	reviewDetailRequests []string
+	omitReviewPassword   bool
+}
+
+type fakeBuild struct {
+	appID         string
+	platform      string
+	versionString string
+	attributes    buildAttributes
+}
+
+type fakeAppStoreReviewDetail struct {
+	versionID  string
+	attributes appStoreReviewDetailAttributes
 }
 
 type fakeAppStoreVersion struct {
 	appID         string
 	primaryLocale string
+	buildID       string
 	attributes    appStoreVersionAttributes
 }
 
@@ -33,6 +55,15 @@ type fakeAppStoreVersionLocalization struct {
 func (f *fakeAppStoreConnect) registerAppStoreVersionRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/apps/{id}/appStoreVersions", f.listAppAppStoreVersions)
 	mux.HandleFunc("GET /v1/appStoreVersions/{id}", f.getAppStoreVersion)
+	mux.HandleFunc("POST /v1/appStoreVersions", f.createAppStoreVersion)
+	mux.HandleFunc("PATCH /v1/appStoreVersions/{id}", f.updateAppStoreVersion)
+	mux.HandleFunc("PATCH /v1/appStoreVersions/{id}/relationships/build", f.attachBuild)
+	mux.HandleFunc("DELETE /v1/appStoreVersions/{id}", f.deleteAppStoreVersion)
+	mux.HandleFunc("GET /v1/builds", f.listBuilds)
+	mux.HandleFunc("GET /v1/appStoreVersions/{id}/appStoreReviewDetail", f.getVersionReviewDetail)
+	mux.HandleFunc("POST /v1/appStoreReviewDetails", f.createAppStoreReviewDetail)
+	mux.HandleFunc("GET /v1/appStoreReviewDetails/{id}", f.getAppStoreReviewDetail)
+	mux.HandleFunc("PATCH /v1/appStoreReviewDetails/{id}", f.updateAppStoreReviewDetail)
 	mux.HandleFunc("GET /v1/appStoreVersions/{id}/appStoreVersionLocalizations", f.listAppStoreVersionLocalizations)
 	mux.HandleFunc("POST /v1/appStoreVersionLocalizations", f.createAppStoreVersionLocalization)
 	mux.HandleFunc("GET /v1/appStoreVersionLocalizations/{id}", f.getAppStoreVersionLocalization)
@@ -44,6 +75,8 @@ func (f *fakeAppStoreConnect) initAppStoreVersions() {
 	if f.appStoreVersions.versions == nil {
 		f.appStoreVersions.versions = map[string]*fakeAppStoreVersion{}
 		f.appStoreVersions.localizations = map[string]*fakeAppStoreVersionLocalization{}
+		f.appStoreVersions.builds = map[string]*fakeBuild{}
+		f.appStoreVersions.reviewDetails = map[string]*fakeAppStoreReviewDetail{}
 	}
 }
 
@@ -116,11 +149,15 @@ func (f *fakeAppStoreConnect) getAppStoreVersion(w http.ResponseWriter, r *http.
 		writeNotFound(w, "appStoreVersions", id)
 		return
 	}
-	out := map[string]any{"type": resourceTypeAppStoreVersions, "id": id, "attributes": version.attributes}
-	if includesRelationship(r, "app") {
-		out["relationships"] = map[string]any{"app": toOneRelationship{Data: &resourceIdentifier{Type: resourceTypeApps, ID: version.appID}}}
+	out := appStoreVersionResource{Type: resourceTypeAppStoreVersions, ID: id, Attributes: version.attributes}
+	include := strings.Split(r.URL.Query().Get("include"), ",")
+	if slices.Contains(include, "app") {
+		out.Relationships.App = toOneRelationship{Data: &resourceIdentifier{Type: resourceTypeApps, ID: version.appID}}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": out})
+	if slices.Contains(include, "build") && version.buildID != "" {
+		out.Relationships.Build = buildLink(version.buildID)
+	}
+	writeJSON(w, http.StatusOK, document[appStoreVersionResource]{Data: out})
 }
 
 // ---- appStoreVersionLocalizations ----

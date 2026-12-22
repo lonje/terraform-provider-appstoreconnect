@@ -43,6 +43,8 @@ type appStoreVersionAttributes struct {
 	AppStoreState   string `json:"appStoreState,omitempty"`
 	AppVersionState string `json:"appVersionState,omitempty"`
 	CreatedDate     string `json:"createdDate,omitempty"`
+	Copyright       string `json:"copyright,omitempty"`
+	ReleaseType     string `json:"releaseType,omitempty"`
 }
 
 // state is the version's appVersionState, or its deprecated appStoreState
@@ -58,6 +60,19 @@ func (a appStoreVersionAttributes) editable() bool {
 	return slices.Contains(editableAppStoreVersionStates, a.state())
 }
 
+// releasedAppStoreVersionStates are the states of a version that has reached
+// the App Store, from the AppVersionState and the older AppStoreVersionState
+// enums. Its number is final: the next number belongs to a new version.
+var releasedAppStoreVersionStates = []string{
+	"PROCESSING_FOR_DISTRIBUTION",
+	"PROCESSING_FOR_APP_STORE",
+	"READY_FOR_DISTRIBUTION",
+	"READY_FOR_SALE",
+	"REPLACED_WITH_NEW_VERSION",
+	"REMOVED_FROM_SALE",
+	"DEVELOPER_REMOVED_FROM_SALE",
+}
+
 // created is the version's createdDate; a date that is missing or does not
 // parse is the zero time, which sorts as the oldest.
 func (a appStoreVersionAttributes) created() time.Time {
@@ -68,10 +83,48 @@ func (a appStoreVersionAttributes) created() time.Time {
 	return t
 }
 
+type appStoreVersionRelationships struct {
+	App   toOneRelationship `json:"app"`
+	Build toOneRelationship `json:"build"`
+}
+
 type appStoreVersionResource struct {
-	Type       resourceType              `json:"type"`
-	ID         string                    `json:"id"`
-	Attributes appStoreVersionAttributes `json:"attributes"`
+	Type          resourceType                 `json:"type"`
+	ID            string                       `json:"id"`
+	Attributes    appStoreVersionAttributes    `json:"attributes"`
+	Relationships appStoreVersionRelationships `json:"relationships"`
+}
+
+type appStoreVersionCreateAttributes struct {
+	Platform      string  `json:"platform"`
+	VersionString string  `json:"versionString"`
+	Copyright     *string `json:"copyright,omitempty"`
+	ReleaseType   *string `json:"releaseType,omitempty"`
+}
+
+type appStoreVersionCreateRelationships struct {
+	App   toOneRelationship  `json:"app"`
+	Build *toOneRelationship `json:"build,omitempty"`
+}
+
+type appStoreVersionCreate struct {
+	Type          resourceType                       `json:"type"`
+	Attributes    appStoreVersionCreateAttributes    `json:"attributes"`
+	Relationships appStoreVersionCreateRelationships `json:"relationships"`
+}
+
+// appStoreVersionUpdateAttributes maps an API attribute name to its new value.
+// A nil value is sent as JSON null, which clears the attribute.
+type appStoreVersionUpdateAttributes map[string]*string
+
+type appStoreVersionUpdate struct {
+	Type       resourceType                    `json:"type"`
+	ID         string                          `json:"id"`
+	Attributes appStoreVersionUpdateAttributes `json:"attributes"`
+}
+
+func buildLink(buildID string) toOneRelationship {
+	return toOneRelationship{Data: &resourceIdentifier{Type: resourceTypeBuilds, ID: buildID}}
 }
 
 // listAppStoreVersions returns the app's versions for one platform, newest
@@ -94,10 +147,52 @@ func (c *apiClient) listAppStoreVersions(ctx context.Context, appID, platform st
 
 func (c *apiClient) getAppStoreVersion(ctx context.Context, id string) (*appStoreVersionResource, error) {
 	out := &document[appStoreVersionResource]{}
-	if err := c.get(ctx, "/v1/appStoreVersions/"+url.PathEscape(id), nil, out); err != nil {
+	if err := c.get(ctx, "/v1/appStoreVersions/"+url.PathEscape(id), url.Values{"include": {"app,build"}}, out); err != nil {
 		return nil, err
 	}
 	return &out.Data, nil
+}
+
+// findAppStoreVersion returns the app's version with this number on the
+// platform, or nil when there is none.
+func (c *apiClient) findAppStoreVersion(ctx context.Context, appID, platform, versionString string) (*appStoreVersionResource, error) {
+	versions, err := c.listAppStoreVersions(ctx, appID, platform)
+	if err != nil {
+		return nil, err
+	}
+	for i := range versions {
+		if versions[i].Attributes.VersionString == versionString {
+			return &versions[i], nil
+		}
+	}
+	return nil, nil
+}
+
+func (c *apiClient) createAppStoreVersion(ctx context.Context, appID, buildID string, attributes appStoreVersionCreateAttributes) (*appStoreVersionResource, error) {
+	relationships := appStoreVersionCreateRelationships{App: toOneRelationship{Data: &resourceIdentifier{Type: resourceTypeApps, ID: appID}}}
+	if buildID != "" {
+		build := buildLink(buildID)
+		relationships.Build = &build
+	}
+	out := &document[appStoreVersionResource]{}
+	in := document[appStoreVersionCreate]{Data: appStoreVersionCreate{Type: resourceTypeAppStoreVersions, Attributes: attributes, Relationships: relationships}}
+	if err := c.post(ctx, "/v1/appStoreVersions", in, out); err != nil {
+		return nil, err
+	}
+	return &out.Data, nil
+}
+
+func (c *apiClient) updateAppStoreVersion(ctx context.Context, id string, attributes appStoreVersionUpdateAttributes) error {
+	in := document[appStoreVersionUpdate]{Data: appStoreVersionUpdate{Type: resourceTypeAppStoreVersions, ID: id, Attributes: attributes}}
+	return c.patch(ctx, "/v1/appStoreVersions/"+url.PathEscape(id), in, nil)
+}
+
+func (c *apiClient) attachAppStoreVersionBuild(ctx context.Context, id, buildID string) error {
+	return c.patch(ctx, "/v1/appStoreVersions/"+url.PathEscape(id)+"/relationships/build", buildLink(buildID), nil)
+}
+
+func (c *apiClient) deleteAppStoreVersion(ctx context.Context, id string) error {
+	return c.delete(ctx, "/v1/appStoreVersions/"+url.PathEscape(id), nil)
 }
 
 // ---- appStoreVersionLocalizations ----

@@ -167,7 +167,9 @@ func (p *appStoreConnectProvider) Resources(ctx context.Context) []func() resour
 		newInAppPurchaseLocalization,
 		newInAppPurchasePriceSchedule,
 		newInAppPurchaseAvailability,
+		newAppStoreVersion,
 		newAppStoreVersionLocalization,
+		newAppStoreReviewDetail,
 		newAppScreenshotPlacements,
 	}
 }
@@ -178,6 +180,7 @@ func (p *appStoreConnectProvider) DataSources(ctx context.Context) []func() data
 		newBundleIDDataSource,
 		newTerritoriesDataSource,
 		newAppStoreVersionDataSource,
+		newBuildDataSource,
 	}
 }
 
