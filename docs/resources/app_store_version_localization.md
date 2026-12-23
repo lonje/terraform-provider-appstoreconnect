@@ -59,7 +59,7 @@ resource "appstoreconnect_app_store_version_localization" "de_de" {
 ### Optional
 
 - `description` (String) The description of the app in this locale, at most 4000 characters. Can only be changed on an editable version. Not managed when left out of the configuration.
-- `keywords` (String) The search keywords of the app in this locale, separated by commas, at most 100 bytes (App Store Connect counts bytes, so fewer characters fit in a script that takes more than one byte per character). Can only be changed on an editable version. Not managed when left out of the configuration.
+- `keywords` (String) The search keywords of the app in this locale, separated by commas, at most 100 characters (App Store Connect counts characters, not bytes). Can only be changed on an editable version. Not managed when left out of the configuration.
 - `marketing_url` (String) The URL of the app's marketing website. Not managed when left out of the configuration.
 - `promotional_text` (String) The promotional text shown above the description, at most 170 characters. Can be changed on any version, the live one included. Not managed when left out of the configuration.
 - `support_url` (String) The URL of the app's support website, which must lead to contact information. App Store Connect requires it before the version is submitted. Not managed when left out of the configuration.

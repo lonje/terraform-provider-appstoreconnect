@@ -676,14 +676,13 @@ func TestAccAppStoreVersionLocalization_ConfigValidation(t *testing.T) {
 	fake := setupFake(t)
 	_, versionID := seedEditableVersion(fake)
 
-	// Lengths count characters, except for keywords, which App Store Connect
-	// limits in bytes.
+	// Lengths count characters, not bytes, keywords included.
 	longest := fmt.Sprintf(`
   description      = %q
   whats_new        = %q
   promotional_text = %q
   keywords         = %q
-`, strings.Repeat("ä", 4000), strings.Repeat("ü", 4000), strings.Repeat("ö", 170), strings.Repeat("k", 100))
+`, strings.Repeat("ä", 4000), strings.Repeat("ü", 4000), strings.Repeat("ö", 170), strings.Repeat("ß", 100))
 	steps := []resource.TestStep{
 		{
 			Config:             appStoreVersionLocalizationConfig(versionID, "de-DE", longest),
@@ -695,7 +694,7 @@ func TestAccAppStoreVersionLocalization_ConfigValidation(t *testing.T) {
 		"description":      strings.Repeat("a", 4001),
 		"whats_new":        strings.Repeat("a", 4001),
 		"promotional_text": strings.Repeat("a", 171),
-		"keywords":         strings.Repeat("ä", 51),
+		"keywords":         strings.Repeat("a", 101),
 	} {
 		steps = append(steps, resource.TestStep{
 			Config:      appStoreVersionLocalizationConfig(versionID, "de-DE", fmt.Sprintf("  %s = %q\n", attribute, value)),
